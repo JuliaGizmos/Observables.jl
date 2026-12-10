@@ -1,7 +1,7 @@
 module Observables
 
 export Observable, on, off, onany, connect!, obsid, async_latest, throttle
-export Consume, ObserverFunction, AbstractObservable
+export Consume, ObserverFunction, AbstractObservable, ObservableLifetime
 
 import Base.Iterators.filter
 
@@ -644,6 +644,7 @@ include("observablepair.jl")
 include("flatten.jl")
 include("time.jl")
 include("macros.jl")
+include("lifetime.jl")
 
 # Look up the source location of `do` block Observable MethodInstances
 function methodlist(@nospecialize(ft::Type))
