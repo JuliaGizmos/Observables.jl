@@ -24,19 +24,19 @@ for an owner whose content is rebuilt.
 
 An owner (a scene, a session, a widget, …) holds a lifetime, overloads
 [`Observables.lifetime`](@ref) to return it, and forwards `on(f, owner, obs)` and friends
-with [`@lifetime_owner`](@ref). Pass `lock` to share a lock with the owner's own
-bookkeeping.
+with [`@lifetime_owner`](@ref). Pass the owner's `ReentrantLock` as `lock` to share
+it with the lifetime.
 
 The callback and the observables are not specialized on: one compiled method serves every
 callback, which keeps compile time flat in code with many distinct closures.
 """
 mutable struct ObservableLifetime
     listeners::Vector{ObserverFunction}
-    lock::Base.AbstractLock
+    lock::ReentrantLock
     closed::Bool
 end
 
-ObservableLifetime(; lock::Base.AbstractLock = ReentrantLock()) =
+ObservableLifetime(; lock::ReentrantLock = ReentrantLock()) =
     ObservableLifetime(ObserverFunction[], lock, false)
 
 """
