@@ -172,6 +172,13 @@ function register_callback(@nospecialize(observable), priority::Int, @nospeciali
     return
 end
 
+function notify_add_handlers(@nospecialize(f), @nospecialize(observable))
+    for callback in addhandler_callbacks
+        callback(f, observable)
+    end
+    return
+end
+
 function Base.convert(::Type{P}, observable::AbstractObservable) where P <: Observable
     result = P(observable[])
     register_callback(observable, 0, SetindexCallback(result))
@@ -364,10 +371,7 @@ hi
 """
 function on(@nospecialize(f), @nospecialize(observable::AbstractObservable); weak::Bool = false, priority::Int = 0, update::Bool = false)::ObserverFunction
     register_callback(observable, priority, f)
-    #
-    for g in addhandler_callbacks
-        g(f, observable)
-    end
+    notify_add_handlers(f, observable)
 
     update && f(observable[])
     # Return a ObserverFunction so that the caller is responsible

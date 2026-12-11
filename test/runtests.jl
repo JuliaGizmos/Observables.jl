@@ -544,6 +544,31 @@ end
     close(lt2)
 end
 
+@testset "ObservableLifetime locks listener insertion" begin
+    registrations = (
+        on = (lt, obs) -> on(identity, lt, obs),
+        onany = (lt, obs) -> onany(identity, lt, obs),
+        map = (lt, obs) -> map(identity, lt, obs),
+        map! = (lt, obs) -> map!(identity, lt, Observable(0), obs),
+    )
+    @testset for (name, register) in pairs(registrations)
+        obs = Observable(1)
+        owner_lock = ReentrantLock()
+        lt = ObservableLifetime(; lock = owner_lock)
+        task = lock(owner_lock) do
+            task = @async register(lt, obs)
+            yield()
+            @test !istaskdone(task)
+            @test isempty(obs.listeners)
+            return task
+        end
+        fetch(task)
+        @test length(obs.listeners) == length(lt.listeners) == 1
+        close(lt)
+        @test isempty(obs.listeners)
+    end
+end
+
 struct LifetimeOwner
     lifetime::ObservableLifetime
 end
