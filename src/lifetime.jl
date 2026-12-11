@@ -115,13 +115,12 @@ Base.empty!(lt::ObservableLifetime) = release!(lt, false)
 @nospecializeinfer function register_lifetime_listener(@nospecialize(f), lt::ObservableLifetime,
                                                       @nospecialize(observable::AbstractObservable), priority::Int)
     obsfunc = ObserverFunction(f, observable, false)
-    registered = lock(lt.lock) do
-        lt.closed && return false
+    Base.@lock lt.lock begin
+        lt.closed && return obsfunc
         register_callback(observable, priority, f)
         push!(lt.listeners, obsfunc)
-        return true
     end
-    registered && notify_add_handlers(f, observable)
+    notify_add_handlers(f, observable)
     return obsfunc
 end
 
@@ -131,6 +130,15 @@ end
 [`on`](@ref) with the listener owned by `owner`'s [`lifetime`](@ref).
 """
 @nospecializeinfer function on(@nospecialize(f), lt::ObservableLifetime, @nospecialize(x);
+                               priority::Int = 0, update::Bool = false)
+    observable = to_observable(x)::AbstractObservable
+    obsfunc = register_lifetime_listener(f, lt, observable, priority)
+    update && f(observable[])
+    return obsfunc
+end
+
+# Resolve the default conversion without specializing on the callback or Observable eltype.
+@nospecializeinfer function on(@nospecialize(f), lt::ObservableLifetime, @nospecialize(x::Observable);
                                priority::Int = 0, update::Bool = false)
     observable = to_observable(x)::AbstractObservable
     obsfunc = register_lifetime_listener(f, lt, observable, priority)
