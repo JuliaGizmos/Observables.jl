@@ -18,14 +18,14 @@ label = map(x -> "value: \$x", lifetime, obs)
 close(lifetime)    # removes both listeners
 ```
 
-`close(lifetime)` removes all listeners and closes the lifetime: a listener registered
-afterwards is removed right away. `empty!(lifetime)` removes all listeners and stays open,
-for an owner whose content is rebuilt.
+`close(lifetime)` removes all listeners and prevents new ones from being attached.
+`empty!(lifetime)` removes all listeners and stays open for an owner whose content is rebuilt.
 
 An owner (a scene, a session, a widget, …) holds a lifetime, overloads
 [`Observables.lifetime`](@ref) to return it, and forwards `on(f, owner, obs)` and friends
 with [`@lifetime_owner`](@ref). Pass the owner's `ReentrantLock` as `lock` to share
-it with the lifetime.
+it with the lifetime. Lifetimes that register on the same observable concurrently
+can share this lock to serialize insertion and cleanup.
 
 The callback and the observables are not specialized on: one compiled method serves every
 callback, which keeps compile time flat in code with many distinct closures.
@@ -99,8 +99,7 @@ end
 """
     close(lifetime::ObservableLifetime)
 
-Remove all listeners of `lifetime` and close it: listeners registered afterwards are
-removed right away.
+Remove all listeners of `lifetime` and prevent new ones from being attached.
 """
 Base.close(lt::ObservableLifetime) = (release!(lt, true); nothing)
 
@@ -111,6 +110,20 @@ Remove all listeners of `lifetime`; it stays open for new ones.
 """
 Base.empty!(lt::ObservableLifetime) = release!(lt, false)
 
+# Register and record the same listener under the owner lock. Run hooks after
+# releasing it, as they can call back into the owner or other observables.
+@nospecializeinfer function register_lifetime_listener(@nospecialize(f), lt::ObservableLifetime,
+                                                      @nospecialize(observable::AbstractObservable), priority::Int)
+    obsfunc = ObserverFunction(f, observable, false)
+    Base.@lock lt.lock begin
+        lt.closed && return obsfunc
+        register_callback(observable, priority, f)
+        push!(lt.listeners, obsfunc)
+    end
+    notify_add_handlers(f, observable)
+    return obsfunc
+end
+
 """
     on(f, owner, observable; priority = 0, update = false) -> ObserverFunction
 
@@ -119,8 +132,16 @@ Base.empty!(lt::ObservableLifetime) = release!(lt, false)
 @nospecializeinfer function on(@nospecialize(f), lt::ObservableLifetime, @nospecialize(x);
                                priority::Int = 0, update::Bool = false)
     observable = to_observable(x)::AbstractObservable
-    obsfunc = on(f, observable; priority = priority)
-    push!(lt, obsfunc)
+    obsfunc = register_lifetime_listener(f, lt, observable, priority)
+    update && f(observable[])
+    return obsfunc
+end
+
+# Resolve the default conversion without specializing on the callback or Observable eltype.
+@nospecializeinfer function on(@nospecialize(f), lt::ObservableLifetime, @nospecialize(x::Observable);
+                               priority::Int = 0, update::Bool = false)
+    observable = to_observable(x)::AbstractObservable
+    obsfunc = register_lifetime_listener(f, lt, observable, priority)
     update && f(observable[])
     return obsfunc
 end
@@ -137,9 +158,8 @@ end
     obsfuncs = ObserverFunction[]
     for observable in args
         observable isa AbstractObservable || continue
-        push!(obsfuncs, on(callback, observable; priority = priority))
+        push!(obsfuncs, register_lifetime_listener(callback, lt, observable, priority))
     end
-    append!(lt, obsfuncs)
     update && callback(nothing)
     return obsfuncs
 end
@@ -155,7 +175,7 @@ end
     callback = MapCallback(f, result, args)
     for observable in args
         observable isa AbstractObservable || continue
-        push!(lt, on(callback, observable; priority = priority))
+        register_lifetime_listener(callback, lt, observable, priority)
     end
     update && callback(nothing)
     return result
