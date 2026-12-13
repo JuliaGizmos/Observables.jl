@@ -289,21 +289,18 @@ Base.show(io::IO, ::MIME"application/prs.juno.inline", x::Observable) = x
 
 function Base.show(io::IO, obsf::ObserverFunction)
     io = IOContext(io, :compact => true)
-    showdflt(io, @nospecialize(f), obs) = print(io, "ObserverFunction `", f, "` operating on ", obs)
-
-    nm = string(obsf.f) # 1.6 doesn't support nameof(some_struct), and also nameof(f) == Symbol(string(f))?
-
-    if !occursin('#', nm)
-        showdflt(io, obsf.f, obsf.observable)
-    else
-        mths = methods(obsf.f)
+    f = obsf.f
+    if f isa OnAny
+        f = f.f
+    end
+    if f isa Function && startswith(String(nameof(f)), "#")
+        mths = methods(f)
         if length(mths) == 1
             m = first(mths)
-            print(io, "ObserverFunction defined at ", m.file, ":", m.line, " operating on ", obsf.observable)
-        else
-            showdflt(io, obsf.f, obsf.observable)
+            return print(io, "ObserverFunction defined at ", m.file, ":", m.line, " operating on ", obsf.observable)
         end
     end
+    return print(io, "ObserverFunction `", f, "` operating on ", obsf.observable)
 end
 Base.show(io::IO, ::MIME"text/plain", obsf::ObserverFunction) = show(io, obsf)
 Base.print(io::IO, obsf::ObserverFunction) = show(io, obsf)   # Base.print is specialized for ::Function

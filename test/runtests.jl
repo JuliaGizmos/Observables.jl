@@ -144,6 +144,36 @@ end
     end
 end
 
+struct CountedDisplayValue
+    contexts::Vector{Bool}
+end
+function Base.show(io::IO, x::CountedDisplayValue)
+    push!(x.contexts, get(io, :limit, false))
+    print(io, "v")
+end
+(::CountedDisplayValue)(_) = nothing
+
+@testset "onany display" begin
+    contexts = Bool[]
+    obs = Observable(fill(CountedDisplayValue(contexts), 48, 48))
+    handlers = onany(_ -> nothing, obs); ln = @__LINE__
+    buffer = IOBuffer()
+    display(TextDisplay(IOContext(buffer, :limit => true, :displaysize => (10, 60))), handlers)
+    output = String(take!(buffer))
+    @test occursin("ObserverFunction defined at $(@__FILE__):$ln operating on Observable(", output)
+    @test !isempty(contexts) && all(contexts)
+
+    empty!(contexts)
+    @test occursin("ObserverFunction `identity` operating on Observable(",
+                   sprint(show, only(onany(identity, obs)); context=:limit => false))
+    @test !isempty(contexts) && !any(contexts)
+
+    empty!(contexts)
+    callback = on(CountedDisplayValue(contexts), Observable(1))
+    @test sprint(show, callback; context=:limit => true) == "ObserverFunction `v` operating on Observable(1)"
+    @test contexts == [true]
+end
+
 @testset "construct and show" begin
     plain(x) = sprint(io-> show(io, MIME"text/plain"(), x))
     shows_base_identity(str) = occursin(r"0 => identity\(x\) (in Base at |@ Base )operators\.jl", str)
