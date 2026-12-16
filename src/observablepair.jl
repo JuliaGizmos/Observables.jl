@@ -4,20 +4,20 @@
 Two observables trigger each other, but only in one direction
 as otherwise there will be an infinite loop of updates
 """
-struct ObservablePair{S, T} <: AbstractObservable{T}
+struct ObservablePair{S,T} <: AbstractObservable{T}
     first::AbstractObservable{S}
     second::AbstractObservable{T}
-    f
-    g
+    f::Any
+    g::Any
     links::Tuple{ObserverFunction,ObserverFunction}
 
     function ObservablePair(
-first::AbstractObservable{S},
-second::AbstractObservable{T};
-f = identity,
-g = identity,
-subscribe = on,
-) where {S, T}
+        first::AbstractObservable{S},
+        second::AbstractObservable{T};
+        f = identity,
+        g = identity,
+        subscribe = on,
+    ) where {S,T}
 
         # the two observables should trigger each other, but only in one direction
         # as otherwise there will be an infinite loop of updates
