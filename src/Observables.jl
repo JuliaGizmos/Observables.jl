@@ -1,7 +1,7 @@
 module Observables
 
 export Observable, on, off, onany, connect!, obsid, async_latest, throttle
-export Consume, ObserverFunction, AbstractObservable
+export Consume, ObserverFunction, AbstractObservable, ObservableLifetime
 
 import Base.Iterators.filter
 
@@ -169,6 +169,13 @@ function register_callback(@nospecialize(observable), priority::Int, @nospeciali
     idx = pair_searchsortedlast(ls, priority)
     p = Pair{Int, Any}(priority, f) # faster than priority => f because of convert
     insert!(ls, idx + 1, p)
+    return
+end
+
+function notify_add_handlers(@nospecialize(f), @nospecialize(observable))
+    for callback in addhandler_callbacks
+        callback(f, observable)
+    end
     return
 end
 
@@ -364,10 +371,7 @@ hi
 """
 function on(@nospecialize(f), @nospecialize(observable::AbstractObservable); weak::Bool = false, priority::Int = 0, update::Bool = false)::ObserverFunction
     register_callback(observable, priority, f)
-    #
-    for g in addhandler_callbacks
-        g(f, observable)
-    end
+    notify_add_handlers(f, observable)
 
     update && f(observable[])
     # Return a ObserverFunction so that the caller is responsible
@@ -648,6 +652,7 @@ include("observablepair.jl")
 include("flatten.jl")
 include("time.jl")
 include("macros.jl")
+include("lifetime.jl")
 
 # Look up the source location of `do` block Observable MethodInstances
 function methodlist(@nospecialize(ft::Type))

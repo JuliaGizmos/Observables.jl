@@ -495,3 +495,99 @@ end
     obsf3 = on(sqrt, obs)
     @test occursin("sqrt", string(methodlist_name(Observables.methodlist(obsf3))))
 end
+
+@testset "ObservableLifetime" begin
+    obs = Observable(1)
+    lt = ObservableLifetime()
+    seen = Int[]
+    on(x -> push!(seen, x), lt, obs)
+    doubled = map(x -> 2x, lt, obs)
+    sums = Observable(0)
+    map!(+, lt, sums, obs, 10)
+    pairs = Tuple{Int, Int}[]
+    onany((a, b) -> push!(pairs, (a, b)), lt, obs, doubled)
+    @test length(lt.listeners) == 5
+    @test doubled[] == 2 && sums[] == 11
+
+    obs[] = 3
+    @test seen == [3]
+    @test doubled[] == 6 && sums[] == 13
+    @test (3, 6) in pairs
+
+    # empty! removes the listeners and keeps the lifetime open
+    empty!(lt)
+    @test isempty(lt.listeners) && isopen(lt)
+    @test isempty(obs.listeners)
+    obs[] = 4
+    @test seen == [3] && doubled[] == 6 && sums[] == 13
+    on(x -> push!(seen, x), lt, obs)
+    obs[] = 5
+    @test seen == [3, 5]
+
+    # close removes them and makes later registrations no-ops
+    close(lt)
+    @test !isopen(lt) && isempty(obs.listeners)
+    late = on(x -> push!(seen, x), lt, obs)
+    @test late isa ObserverFunction && isempty(lt.listeners) && isempty(obs.listeners)
+    obs[] = 6
+    @test seen == [3, 5]
+
+    # update and priority are forwarded
+    lt2 = ObservableLifetime()
+    order = Symbol[]
+    on(_ -> push!(order, :low), lt2, obs)
+    on(_ -> push!(order, :high), lt2, obs; priority = 1)
+    on(x -> push!(order, :update), lt2, obs; update = true)
+    @test order == [:update]
+    obs[] = 7
+    @test order == [:update, :high, :low, :update]
+    close(lt2)
+end
+
+@testset "ObservableLifetime locks listener insertion" begin
+    registrations = (
+        on = (lt, obs) -> on(identity, lt, obs),
+        onany = (lt, obs) -> onany(identity, lt, obs),
+        map = (lt, obs) -> map(identity, lt, obs),
+        map! = (lt, obs) -> map!(identity, lt, Observable(0), obs),
+    )
+    @testset for (name, register) in pairs(registrations)
+        obs = Observable(1)
+        owner_lock = ReentrantLock()
+        lt = ObservableLifetime(; lock = owner_lock)
+        task = lock(owner_lock) do
+            task = @async register(lt, obs)
+            yield()
+            @test !istaskdone(task)
+            @test isempty(obs.listeners)
+            return task
+        end
+        fetch(task)
+        @test length(obs.listeners) == length(lt.listeners) == 1
+        close(lt)
+        @test isempty(obs.listeners)
+    end
+end
+
+struct LifetimeOwner
+    lifetime::ObservableLifetime
+end
+Observables.lifetime(owner::LifetimeOwner) = owner.lifetime
+Observables.@lifetime_owner LifetimeOwner
+
+@testset "@lifetime_owner" begin
+    obs = Observable(1)
+    owner = LifetimeOwner(ObservableLifetime())
+    seen = Int[]
+    on(x -> push!(seen, x), owner, obs; update = true)
+    plus1 = map(x -> x + 1, owner, obs)
+    target = Observable(0)
+    map!(x -> 10x, owner, target, obs)
+    onany((a, b) -> push!(seen, a + b), owner, obs, plus1)
+    @test seen == [1] && plus1[] == 2 && target[] == 10
+    obs[] = 2   # onany fires through plus1's update and through obs itself
+    @test seen == [1, 2, 5, 5] && plus1[] == 3 && target[] == 20
+    close(owner.lifetime)
+    obs[] = 3
+    @test seen == [1, 2, 5, 5] && plus1[] == 3 && isempty(obs.listeners)
+end
